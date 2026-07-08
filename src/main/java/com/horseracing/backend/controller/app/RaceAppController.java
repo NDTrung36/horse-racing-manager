@@ -1,0 +1,26 @@
+package com.horseracing.backend.controller.app;
+
+import com.horseracing.backend.dto.app.RaceResponseDto;
+import com.horseracing.backend.dto.app.RaceSaveRequestDto;
+import com.horseracing.backend.service.RaceService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/app/race")
+@RequiredArgsConstructor
+public class RaceAppController {
+
+    private final RaceService raceService;
+
+    /** POST /app/race/save */
+    @PostMapping("/save")
+    public ResponseEntity<RaceResponseDto> save(@Valid @RequestBody RaceSaveRequestDto dto) {
+        return ResponseEntity.ok(raceService.save(dto));
+    }
+}
