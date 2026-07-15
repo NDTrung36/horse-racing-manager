@@ -14,22 +14,22 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/app/owner")
+@RequestMapping("/owner")
 @RequiredArgsConstructor
 public class OwnerAppController {
 
     private final OwnerService ownerService;
 
-    /** POST /app/owner/save */
+    /** POST /owner/save */
     @PostMapping("/save")
     public ResponseEntity<OwnerResponseDto> save(@Valid @RequestBody OwnerSaveRequestDto dto) {
         return ResponseEntity.ok(ownerService.save(dto));
     }
 
-    /** GET /app/owner/find-by-id?ownerId=xxx */
-    @GetMapping("/find-by-id")
+    /** GET /owner/find-owner?id= */
+    @GetMapping("/find-owner")
     public ResponseEntity<com.horseracing.backend.dto.web.OwnerResponseDto> findByOwnerId(
-            @RequestParam String ownerId) {
+            @RequestParam("id") String ownerId) {
         return ResponseEntity.ok(ownerService.findByOwnerId(ownerId));
     }
 }

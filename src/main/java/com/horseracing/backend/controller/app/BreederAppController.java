@@ -7,28 +7,28 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/app/breeder")
+@RequestMapping("/breeder")
 @RequiredArgsConstructor
 public class BreederAppController {
 
     private final BreederService breederService;
 
-    /** POST /app/breeder/save — Upsert một Breeder */
-    @PostMapping("/save")
+    /** POST /breeder — Upsert một Breeder */
+    @PostMapping
     public ResponseEntity<BreederResponseDto> save(@Valid @RequestBody BreederSaveRequestDto dto) {
         return ResponseEntity.ok(breederService.save(dto));
     }
 
-    /** GET /app/breeder/find-by-id?breederId=xxx — Tìm Breeder theo breederId */
-    @GetMapping("/find-by-id")
-    public ResponseEntity<BreederResponseDto> findByBreederId(@RequestParam String breederId) {
-        return ResponseEntity.ok(breederService.findByBreederId(breederId));
+    /** GET /breeder/{id} — Tìm Breeder theo id */
+    @GetMapping("/{id}")
+    public ResponseEntity<BreederResponseDto> findByBreederId(@PathVariable("id") String id) {
+        return ResponseEntity.ok(breederService.findByBreederId(id));
     }
 }

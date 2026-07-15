@@ -65,6 +65,7 @@ public class Race {
 
     @Column(name = "area_type")
     @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.TINYINT)
+    //@JdbcTypeCode(SqlTypes.TINYINT) để tương thích 100% với kiểu dữ liệu tinyint trong DB
     private Integer areaType;
 
     @Column(name = "level_id")

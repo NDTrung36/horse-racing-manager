@@ -14,22 +14,22 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/app/horse")
+@RequestMapping("/horse")
 @RequiredArgsConstructor
 public class HorseAppController {
 
     private final HorseService horseService;
 
-    /** POST /app/horse/save */
+    /** POST /horse/save */
     @PostMapping("/save")
     public ResponseEntity<HorseResponseDto> save(@Valid @RequestBody HorseSaveRequestDto dto) {
         return ResponseEntity.ok(horseService.save(dto));
     }
 
-    /** GET /app/horse/find-by-id?horseId=xxx */
-    @GetMapping("/find-by-id")
+    /** GET /horse/find-horse?id= */
+    @GetMapping("/find-horse")
     public ResponseEntity<com.horseracing.backend.dto.web.HorseResponseDto> findByHorseId(
-            @RequestParam String horseId) {
+            @RequestParam("id") String horseId) {
         return ResponseEntity.ok(horseService.findByHorseId(horseId));
     }
 }
