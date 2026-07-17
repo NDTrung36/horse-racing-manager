@@ -6,20 +6,10 @@ import com.horseracing.backend.dto.web.OwnerHistoryRequestDto;
 import com.horseracing.backend.dto.web.OwnerHistoryResponseDto;
 import com.horseracing.backend.dto.web.OwnerRaceResultRequestDto;
 import com.horseracing.backend.dto.web.OwnerRaceResultResponseDto;
-import com.horseracing.backend.entity.Horse;
-import com.horseracing.backend.entity.Jockey;
-import com.horseracing.backend.entity.Owner;
-import com.horseracing.backend.entity.Race;
-import com.horseracing.backend.entity.RaceDetail;
-import com.horseracing.backend.entity.Trainer;
+import com.horseracing.backend.entity.*;
 import com.horseracing.backend.exception.ResourceNotFoundException;
 import com.horseracing.backend.mapper.OwnerMapper;
-import com.horseracing.backend.repository.HorseRepository;
-import com.horseracing.backend.repository.JockeyRepository;
-import com.horseracing.backend.repository.OwnerRepository;
-import com.horseracing.backend.repository.RaceDetailRepository;
-import com.horseracing.backend.repository.RaceRepository;
-import com.horseracing.backend.repository.TrainerRepository;
+import com.horseracing.backend.repository.*;
 import com.horseracing.backend.service.OwnerService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,9 +20,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
+import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -105,28 +94,40 @@ public class OwnerServiceImpl implements OwnerService {
         int size = request.getSize() != null ? request.getSize() : 20;
         Pageable pageable = PageRequest.of(page, size);
 
-        Page<RaceDetail> raceDetailPage = raceDetailRepository
-                .findByHorseIdIn(horseIds, pageable);
+        Page<RaceDetail> raceDetailPage = raceDetailRepository.findByHorseIdIn(horseIds, pageable);
+
+        // === FIX N+1: Batch fetch Race, Horse, Jockey ===
+        List<RaceDetail> content = raceDetailPage.getContent();
+
+        Set<String> raceIdSet = content.stream().map(RaceDetail::getRaceId).collect(Collectors.toSet());
+        Set<String> horseIdSet = content.stream().map(RaceDetail::getHorseId).collect(Collectors.toSet());
+        Set<String> jockeyIdSet = content.stream().map(RaceDetail::getJockeyId)
+                .filter(id -> id != null).collect(Collectors.toSet());
+
+        Map<String, Race> raceMap = raceIdSet.isEmpty() ? Map.of()
+                : raceRepository.findByRaceIdIn(new ArrayList<>(raceIdSet)).stream()
+                        .collect(Collectors.toMap(Race::getRaceId, Function.identity()));
+        Map<String, Horse> horseMap = horseIdSet.isEmpty() ? Map.of()
+                : horseRepository.findByHorseIdIn(new ArrayList<>(horseIdSet)).stream()
+                        .collect(Collectors.toMap(Horse::getHorseId, Function.identity()));
+        Map<String, Jockey> jockeyMap = jockeyIdSet.isEmpty() ? Map.of()
+                : jockeyRepository.findByJockeyIdIn(new ArrayList<>(jockeyIdSet)).stream()
+                        .collect(Collectors.toMap(Jockey::getJockeyId, Function.identity()));
 
         List<OwnerRaceResultResponseDto.OwnerRaceResultDto> results = new ArrayList<>();
-        for (RaceDetail rd : raceDetailPage.getContent()) {
-            String raceName = raceRepository.findByRaceId(rd.getRaceId())
-                    .map(Race::getName).orElse(null);
-            String horseName = horseRepository.findByHorseId(rd.getHorseId())
-                    .map(Horse::getName).orElse(null);
-            String jockeyName = rd.getJockeyId() != null
-                    ? jockeyRepository.findByJockeyId(rd.getJockeyId())
-                            .map(Jockey::getName).orElse(null)
-                    : null;
+        for (RaceDetail rd : content) {
+            Race race = raceMap.get(rd.getRaceId());
+            Horse horse = horseMap.get(rd.getHorseId());
+            Jockey jockey = rd.getJockeyId() != null ? jockeyMap.get(rd.getJockeyId()) : null;
 
             results.add(OwnerRaceResultResponseDto.OwnerRaceResultDto.builder()
                     .raceId(rd.getRaceId())
-                    .raceName(raceName)
+                    .raceName(race != null ? race.getName() : null)
                     .horseId(rd.getHorseId())
-                    .horseName(horseName)
+                    .horseName(horse != null ? horse.getName() : null)
                     .resultNumber(rd.getResultNumber())
                     .jockeyId(rd.getJockeyId())
-                    .jockeyName(jockeyName)
+                    .jockeyName(jockey != null ? jockey.getName() : null)
                     .prizeMoney(rd.getPrizeMoney())
                     .build());
         }
@@ -152,40 +153,40 @@ public class OwnerServiceImpl implements OwnerService {
 
         if (horseIds.isEmpty()) {
             return OwnerHistoryResponseDto.builder()
-                    .ownerId(owner.getOwnerId())
-                    .ownerName(owner.getName())
-                    .totalRaces(0)
-                    .firstPlaces(0)
-                    .secondPlaces(0)
-                    .thirdPlaces(0)
-                    .historyRecords(new ArrayList<>())
-                    .build();
+                    .ownerId(owner.getOwnerId()).ownerName(owner.getName())
+                    .totalRaces(0).firstPlaces(0).secondPlaces(0).thirdPlaces(0)
+                    .historyRecords(new ArrayList<>()).build();
         }
 
         int page = request.getPage() != null ? request.getPage() : 0;
         int size = request.getSize() != null ? request.getSize() : 20;
         Pageable pageable = PageRequest.of(page, size);
 
-        Page<RaceDetail> raceDetailPage = raceDetailRepository
-                .findByHorseIdIn(horseIds, pageable);
+        Page<RaceDetail> raceDetailPage = raceDetailRepository.findByHorseIdIn(horseIds, pageable);
 
-        int firstPlaces = 0, secondPlaces = 0, thirdPlaces = 0;
+        // === FIX N+1: Batch fetch Race, Horse, Trainer ===
+        List<RaceDetail> content = raceDetailPage.getContent();
+
+        Set<String> raceIdSet = content.stream().map(RaceDetail::getRaceId).collect(Collectors.toSet());
+        Set<String> horseIdSet = content.stream().map(RaceDetail::getHorseId).collect(Collectors.toSet());
+        Set<String> trainerIdSet = content.stream().map(RaceDetail::getTrainerId)
+                .filter(id -> id != null).collect(Collectors.toSet());
+
+        Map<String, Race> raceMap = raceIdSet.isEmpty() ? Map.of()
+                : raceRepository.findByRaceIdIn(new ArrayList<>(raceIdSet)).stream()
+                        .collect(Collectors.toMap(Race::getRaceId, Function.identity()));
+        Map<String, Horse> horseMap = horseIdSet.isEmpty() ? Map.of()
+                : horseRepository.findByHorseIdIn(new ArrayList<>(horseIdSet)).stream()
+                        .collect(Collectors.toMap(Horse::getHorseId, Function.identity()));
+        Map<String, Trainer> trainerMap = trainerIdSet.isEmpty() ? Map.of()
+                : trainerRepository.findByTrainerIdIn(new ArrayList<>(trainerIdSet)).stream()
+                        .collect(Collectors.toMap(Trainer::getTrainerId, Function.identity()));
+
         List<OwnerHistoryResponseDto.OwnerHistoryRecordDto> records = new ArrayList<>();
-
-        for (RaceDetail rd : raceDetailPage.getContent()) {
-            if (rd.getResultNumber() != null) {
-                if (rd.getResultNumber() == 1) firstPlaces++;
-                else if (rd.getResultNumber() == 2) secondPlaces++;
-                else if (rd.getResultNumber() == 3) thirdPlaces++;
-            }
-
-            Race race = raceRepository.findByRaceId(rd.getRaceId()).orElse(null);
-            String horseName = horseRepository.findByHorseId(rd.getHorseId())
-                    .map(Horse::getName).orElse(null);
-            String trainerName = rd.getTrainerId() != null
-                    ? trainerRepository.findByTrainerId(rd.getTrainerId())
-                            .map(Trainer::getName).orElse(null)
-                    : null;
+        for (RaceDetail rd : content) {
+            Race race = raceMap.get(rd.getRaceId());
+            Horse horse = horseMap.get(rd.getHorseId());
+            Trainer trainer = rd.getTrainerId() != null ? trainerMap.get(rd.getTrainerId()) : null;
 
             records.add(OwnerHistoryResponseDto.OwnerHistoryRecordDto.builder()
                     .raceId(rd.getRaceId())
@@ -193,13 +194,19 @@ public class OwnerServiceImpl implements OwnerService {
                     .raceDate(race != null && race.getStartTime() != null
                             ? race.getStartTime().toLocalDate() : null)
                     .horseId(rd.getHorseId())
-                    .horseName(horseName)
+                    .horseName(horse != null ? horse.getName() : null)
                     .resultNumber(rd.getResultNumber())
                     .trainerId(rd.getTrainerId())
-                    .trainerName(trainerName)
+                    .trainerName(trainer != null ? trainer.getName() : null)
                     .prizeMoney(rd.getPrizeMoney())
                     .build());
         }
+
+        // === FIX LOGIC THỐNG KÊ: Dùng aggregate query tính trên TOÀN BỘ dữ liệu ===
+        Object[] placements = raceDetailRepository.countPlacementsByHorseIdIn(horseIds);
+        int firstPlaces = ((Number) placements[0]).intValue();
+        int secondPlaces = ((Number) placements[1]).intValue();
+        int thirdPlaces = ((Number) placements[2]).intValue();
 
         return OwnerHistoryResponseDto.builder()
                 .ownerId(owner.getOwnerId())

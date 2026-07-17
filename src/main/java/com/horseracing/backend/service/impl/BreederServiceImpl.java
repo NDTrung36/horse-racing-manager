@@ -33,12 +33,13 @@ public class BreederServiceImpl implements BreederService {
         if (existing.isPresent()) {
             breeder = existing.get();
             breederMapper.updateEntityFromDto(breeder, dto);
-        } else {
+        }
+        else {
             breeder = breederMapper.toEntity(dto);
             // createdAt do DB tự set qua DEFAULT — không set thủ công
         }
 
-        breeder = breederRepository.save(breeder);
+        breeder = breederRepository.save(breeder); // save: nếu id = null -> insert, còn id = 10 -> update
         return breederMapper.toAppResponseDto(breeder);
     }
 

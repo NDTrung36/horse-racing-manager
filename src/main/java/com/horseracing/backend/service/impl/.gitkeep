@@ -1,7 +1,0 @@
-package com.horseracing.backend.service.impl;
-
-import com.horseracing.backend.dto.app.BreederResponseDto;
-import com.horseracing.backend.dto.app.BreederSaveRequestDto;
-
-// BreederServiceImpl đã tạo riêng ở file BreederServiceImpl.java
-// File này không cần thiết

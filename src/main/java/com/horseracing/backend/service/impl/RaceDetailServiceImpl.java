@@ -4,17 +4,10 @@ import com.horseracing.backend.dto.app.RaceDetailResponseDto;
 import com.horseracing.backend.dto.app.RaceDetailSaveRequestDto;
 import com.horseracing.backend.dto.web.RaceDetailListRequestDto;
 import com.horseracing.backend.dto.web.RaceDetailListResponseDto;
-import com.horseracing.backend.entity.Horse;
-import com.horseracing.backend.entity.Jockey;
-import com.horseracing.backend.entity.RaceDetail;
-import com.horseracing.backend.entity.Trainer;
+import com.horseracing.backend.entity.*;
 import com.horseracing.backend.exception.DependencyNotFoundException;
 import com.horseracing.backend.mapper.RaceDetailMapper;
-import com.horseracing.backend.repository.HorseRepository;
-import com.horseracing.backend.repository.JockeyRepository;
-import com.horseracing.backend.repository.RaceDetailRepository;
-import com.horseracing.backend.repository.RaceRepository;
-import com.horseracing.backend.repository.TrainerRepository;
+import com.horseracing.backend.repository.*;
 import com.horseracing.backend.service.RaceDetailService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -24,9 +17,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -101,26 +94,38 @@ public class RaceDetailServiceImpl implements RaceDetailService {
         Page<RaceDetail> raceDetailPage = raceDetailRepository
                 .findByRaceId(request.getRaceId(), pageable);
 
+        // === FIX N+1: Batch fetch Horse, Jockey, Trainer ===
+        List<RaceDetail> content = raceDetailPage.getContent();
+
+        Set<String> horseIds = content.stream().map(RaceDetail::getHorseId).collect(Collectors.toSet());
+        Set<String> jockeyIds = content.stream().map(RaceDetail::getJockeyId)
+                .filter(id -> id != null).collect(Collectors.toSet());
+        Set<String> trainerIds = content.stream().map(RaceDetail::getTrainerId)
+                .filter(id -> id != null).collect(Collectors.toSet());
+
+        Map<String, Horse> horseMap = horseIds.isEmpty() ? Map.of()
+                : horseRepository.findByHorseIdIn(new ArrayList<>(horseIds)).stream()
+                        .collect(Collectors.toMap(Horse::getHorseId, Function.identity()));
+        Map<String, Jockey> jockeyMap = jockeyIds.isEmpty() ? Map.of()
+                : jockeyRepository.findByJockeyIdIn(new ArrayList<>(jockeyIds)).stream()
+                        .collect(Collectors.toMap(Jockey::getJockeyId, Function.identity()));
+        Map<String, Trainer> trainerMap = trainerIds.isEmpty() ? Map.of()
+                : trainerRepository.findByTrainerIdIn(new ArrayList<>(trainerIds)).stream()
+                        .collect(Collectors.toMap(Trainer::getTrainerId, Function.identity()));
+
         List<RaceDetailListResponseDto.RaceDetailDto> details = new ArrayList<>();
-        for (RaceDetail rd : raceDetailPage.getContent()) {
+        for (RaceDetail rd : content) {
             // Bắt đầu từ mapper — các trường có trực tiếp trong entity
             RaceDetailListResponseDto.RaceDetailDto dto = raceDetailMapper.toWebResponseDto(rd);
 
-            // Lookup tên — mapper không tự làm được vì là join thủ công
-            String horseName = horseRepository.findByHorseId(rd.getHorseId())
-                    .map(Horse::getName).orElse(null);
-            String jockeyName = rd.getJockeyId() != null
-                    ? jockeyRepository.findByJockeyId(rd.getJockeyId())
-                            .map(Jockey::getName).orElse(null)
-                    : null;
-            String trainerName = rd.getTrainerId() != null
-                    ? trainerRepository.findByTrainerId(rd.getTrainerId())
-                            .map(Trainer::getName).orElse(null)
-                    : null;
+            // Lookup tên từ batch-fetched map — không gọi DB trong vòng lặp nữa
+            Horse horse = horseMap.get(rd.getHorseId());
+            Jockey jockey = rd.getJockeyId() != null ? jockeyMap.get(rd.getJockeyId()) : null;
+            Trainer trainer = rd.getTrainerId() != null ? trainerMap.get(rd.getTrainerId()) : null;
 
-            dto.setHorseName(horseName);
-            dto.setJockeyName(jockeyName);
-            dto.setTrainerName(trainerName);
+            dto.setHorseName(horse != null ? horse.getName() : null);
+            dto.setJockeyName(jockey != null ? jockey.getName() : null);
+            dto.setTrainerName(trainer != null ? trainer.getName() : null);
 
             details.add(dto);
         }

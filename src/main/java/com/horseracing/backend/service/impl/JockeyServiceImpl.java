@@ -6,16 +6,10 @@ import com.horseracing.backend.dto.web.JockeyHistoryRequestDto;
 import com.horseracing.backend.dto.web.JockeyHistoryResponseDto;
 import com.horseracing.backend.dto.web.JockeySearchRequestDto;
 import com.horseracing.backend.dto.web.JockeySearchResponseDto;
-import com.horseracing.backend.entity.Horse;
-import com.horseracing.backend.entity.Jockey;
-import com.horseracing.backend.entity.Race;
-import com.horseracing.backend.entity.RaceDetail;
+import com.horseracing.backend.entity.*;
 import com.horseracing.backend.exception.ResourceNotFoundException;
 import com.horseracing.backend.mapper.JockeyMapper;
-import com.horseracing.backend.repository.HorseRepository;
-import com.horseracing.backend.repository.JockeyRepository;
-import com.horseracing.backend.repository.RaceDetailRepository;
-import com.horseracing.backend.repository.RaceRepository;
+import com.horseracing.backend.repository.*;
 import com.horseracing.backend.service.JockeyService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -26,9 +20,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
+import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -109,19 +102,23 @@ public class JockeyServiceImpl implements JockeyService {
         Page<RaceDetail> raceDetailPage = raceDetailRepository
                 .findByJockeyId(request.getJockeyId(), pageable);
 
-        int firstPlaces = 0, secondPlaces = 0, thirdPlaces = 0;
+        // === FIX N+1: Batch fetch Race và Horse ===
+        List<RaceDetail> content = raceDetailPage.getContent();
+
+        Set<String> raceIds = content.stream().map(RaceDetail::getRaceId).collect(Collectors.toSet());
+        Set<String> horseIds = content.stream().map(RaceDetail::getHorseId).collect(Collectors.toSet());
+
+        Map<String, Race> raceMap = raceIds.isEmpty() ? Map.of()
+                : raceRepository.findByRaceIdIn(new ArrayList<>(raceIds)).stream()
+                        .collect(Collectors.toMap(Race::getRaceId, Function.identity()));
+        Map<String, Horse> horseMap = horseIds.isEmpty() ? Map.of()
+                : horseRepository.findByHorseIdIn(new ArrayList<>(horseIds)).stream()
+                        .collect(Collectors.toMap(Horse::getHorseId, Function.identity()));
+
         List<JockeyHistoryResponseDto.JockeyHistoryRecordDto> records = new ArrayList<>();
-
-        for (RaceDetail rd : raceDetailPage.getContent()) {
-            if (rd.getResultNumber() != null) {
-                if (rd.getResultNumber() == 1) firstPlaces++;
-                else if (rd.getResultNumber() == 2) secondPlaces++;
-                else if (rd.getResultNumber() == 3) thirdPlaces++;
-            }
-
-            Race race = raceRepository.findByRaceId(rd.getRaceId()).orElse(null);
-            String horseName = horseRepository.findByHorseId(rd.getHorseId())
-                    .map(Horse::getName).orElse(null);
+        for (RaceDetail rd : content) {
+            Race race = raceMap.get(rd.getRaceId());
+            Horse horse = horseMap.get(rd.getHorseId());
 
             records.add(JockeyHistoryResponseDto.JockeyHistoryRecordDto.builder()
                     .raceId(rd.getRaceId())
@@ -129,7 +126,7 @@ public class JockeyServiceImpl implements JockeyService {
                     .raceDate(race != null && race.getStartTime() != null
                             ? race.getStartTime().toLocalDate() : null)
                     .horseId(rd.getHorseId())
-                    .horseName(horseName)
+                    .horseName(horse != null ? horse.getName() : null)
                     .resultNumber(rd.getResultNumber())
                     .weight(rd.getWeight())
                     .resultTime(rd.getResultTime())
@@ -137,7 +134,14 @@ public class JockeyServiceImpl implements JockeyService {
                     .build());
         }
 
+        // === FIX LOGIC THỐNG KÊ: Dùng aggregate query tính trên TOÀN BỘ dữ liệu ===
         int totalRaces = (int) raceDetailPage.getTotalElements();
+
+        Object[] placements = raceDetailRepository.countPlacementsByJockeyId(request.getJockeyId());
+        int firstPlaces = ((Number) placements[0]).intValue();
+        int secondPlaces = ((Number) placements[1]).intValue();
+        int thirdPlaces = ((Number) placements[2]).intValue();
+
         double winRate = totalRaces > 0 ? (double) firstPlaces / totalRaces : 0.0;
 
         return JockeyHistoryResponseDto.builder()

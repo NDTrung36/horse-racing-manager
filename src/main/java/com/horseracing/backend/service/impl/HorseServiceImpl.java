@@ -26,7 +26,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -77,38 +81,38 @@ public class HorseServiceImpl implements HorseService {
         int size = request.getSize() != null ? request.getSize() : 20;
         Pageable pageable = PageRequest.of(page, size);
 
+        // Lấy dữ liệu phân trang cho danh sách record hiển thị
         Page<RaceDetail> raceDetailPage = raceDetailRepository
                 .findByHorseId(request.getHorseId(), pageable);
 
-        int firstPlaces = 0, secondPlaces = 0, thirdPlaces = 0;
-        double totalEarnings = 0.0;
+        // === FIX N+1: Batch fetch Race và Jockey ===
+        List<RaceDetail> content = raceDetailPage.getContent();
+
+        // Gom tất cả raceId và jockeyId cần tra cứu
+        Set<String> raceIds = content.stream()
+                .map(RaceDetail::getRaceId)
+                .collect(Collectors.toSet());
+        Set<String> jockeyIds = content.stream()
+                .map(RaceDetail::getJockeyId)
+                .filter(id -> id != null)
+                .collect(Collectors.toSet());
+
+        // Batch fetch 1 lần duy nhất cho mỗi loại entity
+        Map<String, Race> raceMap = raceIds.isEmpty()
+                ? Map.of()
+                : raceRepository.findByRaceIdIn(new ArrayList<>(raceIds)).stream()
+                        .collect(Collectors.toMap(Race::getRaceId, Function.identity()));
+
+        Map<String, Jockey> jockeyMap = jockeyIds.isEmpty()
+                ? Map.of()
+                : jockeyRepository.findByJockeyIdIn(new ArrayList<>(jockeyIds)).stream()
+                        .collect(Collectors.toMap(Jockey::getJockeyId, Function.identity()));
+
+        // Build danh sách record DTO — chỉ dùng map.get(), không gọi DB trong vòng lặp
         List<HorseHistoryResponseDto.HorseHistoryRecordDto> records = new ArrayList<>();
-
-        for (RaceDetail rd : raceDetailPage.getContent()) {
-            if (rd.getResultNumber() != null) {
-                if (rd.getResultNumber() == 1) firstPlaces++;
-                else if (rd.getResultNumber() == 2) secondPlaces++;
-                else if (rd.getResultNumber() == 3) thirdPlaces++;
-            }
-
-            // Parse prizeMoney an toàn — bỏ qua ký tự không phải số
-            if (rd.getPrizeMoney() != null) {
-                try {
-                    String cleaned = rd.getPrizeMoney().replaceAll("[^0-9.]", "");
-                    if (!cleaned.isEmpty()) {
-                        totalEarnings += Double.parseDouble(cleaned);
-                    }
-                } catch (NumberFormatException e) {
-                    log.warn("Không thể parse prizeMoney: {} cho raceId={}, horseId={}",
-                            rd.getPrizeMoney(), rd.getRaceId(), rd.getHorseId());
-                }
-            }
-
-            Race race = raceRepository.findByRaceId(rd.getRaceId()).orElse(null);
-            String jockeyName = rd.getJockeyId() != null
-                    ? jockeyRepository.findByJockeyId(rd.getJockeyId())
-                            .map(Jockey::getName).orElse(null)
-                    : null;
+        for (RaceDetail rd : content) {
+            Race race = raceMap.get(rd.getRaceId());
+            Jockey jockey = rd.getJockeyId() != null ? jockeyMap.get(rd.getJockeyId()) : null;
 
             records.add(HorseHistoryResponseDto.HorseHistoryRecordDto.builder()
                     .raceId(rd.getRaceId())
@@ -118,12 +122,20 @@ public class HorseServiceImpl implements HorseService {
                     .resultNumber(rd.getResultNumber())
                     .horseNumber(rd.getHorseNumber())
                     .jockeyId(rd.getJockeyId())
-                    .jockeyName(jockeyName)
+                    .jockeyName(jockey != null ? jockey.getName() : null)
                     .weight(rd.getWeight())
                     .resultTime(rd.getResultTime())
                     .prizeMoney(rd.getPrizeMoney())
                     .build());
         }
+
+        // === FIX LOGIC THỐNG KÊ: Dùng aggregate query tính trên TOÀN BỘ dữ liệu ===
+        Object[] placements = raceDetailRepository.countPlacementsByHorseId(request.getHorseId());
+        int firstPlaces = ((Number) placements[0]).intValue();
+        int secondPlaces = ((Number) placements[1]).intValue();
+        int thirdPlaces = ((Number) placements[2]).intValue();
+
+        Double totalEarnings = raceDetailRepository.sumPrizeMoneyByHorseId(request.getHorseId());
 
         return HorseHistoryResponseDto.builder()
                 .horseId(horse.getHorseId())
@@ -132,7 +144,7 @@ public class HorseServiceImpl implements HorseService {
                 .firstPlaces(firstPlaces)
                 .secondPlaces(secondPlaces)
                 .thirdPlaces(thirdPlaces)
-                .totalEarnings(totalEarnings)
+                .totalEarnings(totalEarnings != null ? totalEarnings : 0.0)
                 .historyRecords(records)
                 .build();
     }
