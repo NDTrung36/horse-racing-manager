@@ -15,4 +15,7 @@ public interface HorseRepository extends JpaRepository<Horse, Long> {
 
     // Phase 2 — tìm tất cả horse theo ownerId (dùng cho Owner race-result/history)
     List<Horse> findByOwnerId(String ownerId);
+
+    // Phase 3 — batch fetch để tránh N+1 query
+    List<Horse> findByHorseIdIn(List<String> horseIds);
 }
