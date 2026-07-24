@@ -1,5 +1,6 @@
 package com.horseracing.backend.dto.app;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.*;
 
 import java.time.LocalDateTime;
@@ -47,4 +48,14 @@ public class RaceResponseDto {
     private Integer areaType;
 
     private Integer levelId;
+
+    @JsonProperty("rNumber")
+    public String getRNumber() {
+        return rNumber;
+    }
+
+    @JsonProperty("rNumber")
+    public void setRNumber(String rNumber) {
+        this.rNumber = rNumber;
+    }
 }
