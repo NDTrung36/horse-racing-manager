@@ -92,6 +92,7 @@ public class HorseServiceImpl implements HorseService {
         Set<String> raceIds = content.stream()
                 .map(RaceDetail::getRaceId)
                 .collect(Collectors.toSet());
+
         Set<String> jockeyIds = content.stream()
                 .map(RaceDetail::getJockeyId)
                 .filter(id -> id != null)
@@ -99,9 +100,9 @@ public class HorseServiceImpl implements HorseService {
 
         // Batch fetch 1 lần duy nhất cho mỗi loại entity
         Map<String, Race> raceMap = raceIds.isEmpty()
-                ? Map.of()
+                ? Map.of() // return map rỗng
                 : raceRepository.findByRaceIdIn(new ArrayList<>(raceIds)).stream()
-                        .collect(Collectors.toMap(Race::getRaceId, Function.identity()));
+                        .collect(Collectors.toMap(Race::getRaceId, Function.identity())); //Function.identity(): race -> race)
 
         Map<String, Jockey> jockeyMap = jockeyIds.isEmpty()
                 ? Map.of()
