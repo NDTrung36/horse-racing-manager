@@ -30,11 +30,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
-/**
- * Triển khai nghiệp vụ cho Huấn luyện viên (Trainer).
- */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -47,9 +48,6 @@ public class TrainerServiceImpl implements TrainerService {
     private final HorseRepository horseRepository;
     private final JockeyRepository jockeyRepository;
 
-    /**
-     * Thêm mới hoặc cập nhật Huấn luyện viên (Upsert).
-     */
     @Override
     @Transactional
     public TrainerResponseDto save(TrainerSaveRequestDto dto) {
@@ -68,9 +66,6 @@ public class TrainerServiceImpl implements TrainerService {
         return trainerMapper.toAppResponseDto(trainer);
     }
 
-    /**
-     * Tìm thông tin Huấn luyện viên theo trainerId.
-     */
     @Override
     @Transactional(readOnly = true)
     public com.horseracing.backend.dto.web.TrainerResponseDto findByTrainerId(String trainerId) {
@@ -80,52 +75,63 @@ public class TrainerServiceImpl implements TrainerService {
         return trainerMapper.toWebResponseDto(trainer);
     }
 
-    /**
-     * Lấy danh sách kết quả các trận đua có sự tham gia huấn luyện của Huấn luyện viên.
-     */
     @Override
     @Transactional(readOnly = true)
     public TrainerRaceResultResponseDto getTrainerRaceResult(TrainerRaceResultRequestDto request) {
-        // 1. Kiểm tra tồn tại HLV
         Trainer trainer = trainerRepository.findByTrainerId(request.getTrainerId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Trainer không tồn tại với trainerId: " + request.getTrainerId()));
 
-        // 2. Phân trang
         int page = request.getPage() != null ? request.getPage() : 0;
         int size = request.getSize() != null ? request.getSize() : 20;
         Pageable pageable = PageRequest.of(page, size);
 
-        // 3. Tìm danh sách chi tiết các trận đua liên quan tới trainerId này
         Page<RaceDetail> raceDetailPage = raceDetailRepository
                 .findByTrainerId(request.getTrainerId(), pageable);
 
-        // 4. Duyệt và gắn tên trận đua, tên ngựa, tên kỵ sĩ
+        // === FIX N+1: Batch fetch Race, Horse, Jockey ===
+        List<RaceDetail> content = raceDetailPage.getContent();
+
+        Set<String> raceIds = content.stream()
+                .map(RaceDetail::getRaceId).collect(Collectors.toSet());
+        Set<String> horseIds = content.stream()
+                .map(RaceDetail::getHorseId).collect(Collectors.toSet());
+        Set<String> jockeyIds = content.stream()
+                .map(RaceDetail::getJockeyId)
+                .filter(id -> id != null).collect(Collectors.toSet());
+
+        Map<String, Race> raceMap = raceIds.isEmpty()
+                ? Map.of()
+                : raceRepository.findByRaceIdIn(new ArrayList<>(raceIds)).stream()
+                        .collect(Collectors.toMap(Race::getRaceId, Function.identity()));
+        Map<String, Horse> horseMap = horseIds.isEmpty()
+                ? Map.of()
+                : horseRepository.findByHorseIdIn(new ArrayList<>(horseIds)).stream()
+                        .collect(Collectors.toMap(Horse::getHorseId, Function.identity()));
+        Map<String, Jockey> jockeyMap = jockeyIds.isEmpty()
+                ? Map.of()
+                : jockeyRepository.findByJockeyIdIn(new ArrayList<>(jockeyIds)).stream()
+                        .collect(Collectors.toMap(Jockey::getJockeyId, Function.identity()));
+
         List<TrainerRaceResultResponseDto.RaceResultDto> results = new ArrayList<>();
-        for (RaceDetail rd : raceDetailPage.getContent()) {
-            String raceName = raceRepository.findByRaceId(rd.getRaceId())
-                    .map(Race::getName).orElse(null);
-            String horseName = horseRepository.findByHorseId(rd.getHorseId())
-                    .map(Horse::getName).orElse(null);
-            String jockeyName = rd.getJockeyId() != null
-                    ? jockeyRepository.findByJockeyId(rd.getJockeyId())
-                            .map(Jockey::getName).orElse(null)
-                    : null;
+        for (RaceDetail rd : content) {
+            Race race = raceMap.get(rd.getRaceId());
+            Horse horse = horseMap.get(rd.getHorseId());
+            Jockey jockey = rd.getJockeyId() != null ? jockeyMap.get(rd.getJockeyId()) : null;
 
             results.add(TrainerRaceResultResponseDto.RaceResultDto.builder()
                     .raceId(rd.getRaceId())
-                    .raceName(raceName)
+                    .raceName(race != null ? race.getName() : null)
                     .resultNumber(rd.getResultNumber())
                     .horseId(rd.getHorseId())
-                    .horseName(horseName)
+                    .horseName(horse != null ? horse.getName() : null)
                     .jockeyId(rd.getJockeyId())
-                    .jockeyName(jockeyName)
+                    .jockeyName(jockey != null ? jockey.getName() : null)
                     .resultTime(rd.getResultTime())
                     .prizeMoney(rd.getPrizeMoney())
                     .build());
         }
 
-        // 5. Trả về DTO kết quả
         return TrainerRaceResultResponseDto.builder()
                 .trainerId(trainer.getTrainerId())
                 .trainerName(trainer.getName())
@@ -135,9 +141,6 @@ public class TrainerServiceImpl implements TrainerService {
                 .build();
     }
 
-    /**
-     * Lấy lịch sử thi đấu và tính tỷ lệ chiến thắng (Win Rate) của Huấn luyện viên.
-     */
     @Override
     @Transactional(readOnly = true)
     public TrainerHistoryResponseDto getTrainerHistory(TrainerHistoryRequestDto request) {
@@ -152,36 +155,49 @@ public class TrainerServiceImpl implements TrainerService {
         Page<RaceDetail> raceDetailPage = raceDetailRepository
                 .findByTrainerId(request.getTrainerId(), pageable);
 
-        int firstPlaces = 0, secondPlaces = 0, thirdPlaces = 0;
+        // === FIX N+1: Batch fetch Race và Horse ===
+        // (Bonus fix: trước đây gọi findByRaceId 2 lần/bản ghi — giờ gom hết vào 1 batch)
+        List<RaceDetail> content = raceDetailPage.getContent();
+
+        Set<String> raceIds = content.stream()
+                .map(RaceDetail::getRaceId).collect(Collectors.toSet());
+        Set<String> horseIds = content.stream()
+                .map(RaceDetail::getHorseId).collect(Collectors.toSet());
+
+        Map<String, Race> raceMap = raceIds.isEmpty()
+                ? Map.of()
+                : raceRepository.findByRaceIdIn(new ArrayList<>(raceIds)).stream()
+                        .collect(Collectors.toMap(Race::getRaceId, Function.identity()));
+        Map<String, Horse> horseMap = horseIds.isEmpty()
+                ? Map.of()
+                : horseRepository.findByHorseIdIn(new ArrayList<>(horseIds)).stream()
+                        .collect(Collectors.toMap(Horse::getHorseId, Function.identity()));
+
         List<TrainerHistoryResponseDto.HistoryRecordDto> historyRecords = new ArrayList<>();
-
-        for (RaceDetail rd : raceDetailPage.getContent()) {
-            if (rd.getResultNumber() != null) {
-                if (rd.getResultNumber() == 1) firstPlaces++;
-                else if (rd.getResultNumber() == 2) secondPlaces++;
-                else if (rd.getResultNumber() == 3) thirdPlaces++;
-            }
-
-            String raceName = raceRepository.findByRaceId(rd.getRaceId())
-                    .map(Race::getName).orElse(null);
-            Race race = raceRepository.findByRaceId(rd.getRaceId()).orElse(null);
-            String horseName = horseRepository.findByHorseId(rd.getHorseId())
-                    .map(Horse::getName).orElse(null);
+        for (RaceDetail rd : content) {
+            Race race = raceMap.get(rd.getRaceId());
+            Horse horse = horseMap.get(rd.getHorseId());
 
             historyRecords.add(TrainerHistoryResponseDto.HistoryRecordDto.builder()
                     .raceId(rd.getRaceId())
-                    .raceName(raceName)
+                    .raceName(race != null ? race.getName() : null)
                     .raceDate(race != null && race.getStartTime() != null
                             ? race.getStartTime().toLocalDate() : null)
                     .horseId(rd.getHorseId())
-                    .horseName(horseName)
+                    .horseName(horse != null ? horse.getName() : null)
                     .resultNumber(rd.getResultNumber())
                     .prizeMoney(rd.getPrizeMoney())
                     .build());
         }
 
-        // Tính tỷ lệ thắng
+        // === FIX LOGIC THỐNG KÊ: Dùng aggregate query tính trên TOÀN BỘ dữ liệu ===
         int totalRaces = (int) raceDetailPage.getTotalElements();
+
+        Object[] placements = raceDetailRepository.countPlacementsByTrainerId(request.getTrainerId());
+        int firstPlaces = ((Number) placements[0]).intValue();
+        int secondPlaces = ((Number) placements[1]).intValue();
+        int thirdPlaces = ((Number) placements[2]).intValue();
+
         double winRate = totalRaces > 0 ? (double) firstPlaces / totalRaces : 0.0;
 
         return TrainerHistoryResponseDto.builder()
@@ -196,4 +212,3 @@ public class TrainerServiceImpl implements TrainerService {
                 .build();
     }
 }
-

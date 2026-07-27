@@ -6,7 +6,7 @@ import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
 
-@Repository
+@Repository // Spring Data JPA tạo implementation
 public interface BreederRepository extends JpaRepository<Breeder, Long> {
     Optional<Breeder> findByBreederId(String breederId);
 }

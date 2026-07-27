@@ -4,17 +4,10 @@ import com.horseracing.backend.dto.app.RaceDetailResponseDto;
 import com.horseracing.backend.dto.app.RaceDetailSaveRequestDto;
 import com.horseracing.backend.dto.web.RaceDetailListRequestDto;
 import com.horseracing.backend.dto.web.RaceDetailListResponseDto;
-import com.horseracing.backend.entity.Horse;
-import com.horseracing.backend.entity.Jockey;
-import com.horseracing.backend.entity.RaceDetail;
-import com.horseracing.backend.entity.Trainer;
+import com.horseracing.backend.entity.*;
 import com.horseracing.backend.exception.DependencyNotFoundException;
 import com.horseracing.backend.mapper.RaceDetailMapper;
-import com.horseracing.backend.repository.HorseRepository;
-import com.horseracing.backend.repository.JockeyRepository;
-import com.horseracing.backend.repository.RaceDetailRepository;
-import com.horseracing.backend.repository.RaceRepository;
-import com.horseracing.backend.repository.TrainerRepository;
+import com.horseracing.backend.repository.*;
 import com.horseracing.backend.service.RaceDetailService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -24,13 +17,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
-/**
- * Lớp triển khai nghiệp vụ cho Chi tiết trận đua (RaceDetail).
- */
 @Service
 @RequiredArgsConstructor
 public class RaceDetailServiceImpl implements RaceDetailService {
@@ -43,25 +33,25 @@ public class RaceDetailServiceImpl implements RaceDetailService {
     private final JockeyRepository jockeyRepository;
 
     /**
-     * Upsert RaceDetail với việc Validate các đối tượng liên quan (Dependencies) trước khi lưu.
-     * Khóa chính logic để xác định bản ghi trùng: Cặp (raceId, horseId).
+     * Upsert RaceDetail với validate dependency trước khi lưu.
+     * Khoá tìm trùng: cặp (raceId, horseId).
      */
     @Override
     @Transactional
     public RaceDetailResponseDto save(RaceDetailSaveRequestDto dto) {
-        // 1. Kiểm tra ràng buộc bắt buộc: Horse phải tồn tại trong DB
+        // 1. Validate dependency bắt buộc: Horse phải tồn tại
         horseRepository.findByHorseId(dto.getHorseId())
                 .orElseThrow(() -> new DependencyNotFoundException(
                         "Không thể lưu RaceDetail: Horse với horseId=" + dto.getHorseId()
                                 + " chưa tồn tại trong hệ thống"));
 
-        // 2. Kiểm tra ràng buộc bắt buộc: Race (Trận đua) phải tồn tại trong DB
+        // 2. Validate dependency bắt buộc: Race phải tồn tại
         raceRepository.findByRaceId(dto.getRaceId())
                 .orElseThrow(() -> new DependencyNotFoundException(
                         "Không thể lưu RaceDetail: Race với raceId=" + dto.getRaceId()
                                 + " chưa tồn tại trong hệ thống"));
 
-        // 3. Kiểm tra ràng buộc không bắt buộc (Optional): Trainer (Huấn luyện viên) nếu có truyền lên
+        // 3. Validate optional: Trainer (nếu được cung cấp)
         if (dto.getTrainerId() != null) {
             trainerRepository.findByTrainerId(dto.getTrainerId())
                     .orElseThrow(() -> new DependencyNotFoundException(
@@ -69,7 +59,7 @@ public class RaceDetailServiceImpl implements RaceDetailService {
                                     + " chưa tồn tại trong hệ thống"));
         }
 
-        // 4. Kiểm tra ràng buộc không bắt buộc (Optional): Jockey (Kỵ sĩ) nếu có truyền lên
+        // 4. Validate optional: Jockey (nếu được cung cấp)
         if (dto.getJockeyId() != null) {
             jockeyRepository.findByJockeyId(dto.getJockeyId())
                     .orElseThrow(() -> new DependencyNotFoundException(
@@ -77,62 +67,65 @@ public class RaceDetailServiceImpl implements RaceDetailService {
                                     + " chưa tồn tại trong hệ thống"));
         }
 
-        // 5. Thực hiện Upsert theo cặp (raceId, horseId)
+        // 5. Upsert — khoá là cặp (raceId, horseId)
         Optional<RaceDetail> existing = raceDetailRepository
                 .findByRaceIdAndHorseId(dto.getRaceId(), dto.getHorseId());
 
         RaceDetail raceDetail;
         if (existing.isPresent()) {
-            // Đã có bản ghi thi đấu của con ngựa này trong giải đua -> Update
             raceDetail = existing.get();
             raceDetailMapper.updateEntityFromDto(raceDetail, dto);
         } else {
-            // Chưa có -> Tạo mới
             raceDetail = raceDetailMapper.toEntity(dto);
             raceDetail.setCreatedAt(LocalDateTime.now());
         }
 
-        // 6. Lưu bản ghi
         raceDetail = raceDetailRepository.save(raceDetail);
         return raceDetailMapper.toAppResponseDto(raceDetail);
     }
 
-    /**
-     * Lấy danh sách kết quả thi đấu chi tiết trong một trận đua.
-     */
     @Override
     @Transactional(readOnly = true)
     public RaceDetailListResponseDto listRaceDetails(RaceDetailListRequestDto request) {
-        // Phân trang
         int page = request.getPage() != null ? request.getPage() : 0;
         int size = request.getSize() != null ? request.getSize() : 20;
         Pageable pageable = PageRequest.of(page, size);
 
-        // Lấy dữ liệu chi tiết các con ngựa tham gia trận đua
         Page<RaceDetail> raceDetailPage = raceDetailRepository
                 .findByRaceId(request.getRaceId(), pageable);
 
+        // === FIX N+1: Batch fetch Horse, Jockey, Trainer ===
+        List<RaceDetail> content = raceDetailPage.getContent();
+
+        Set<String> horseIds = content.stream().map(RaceDetail::getHorseId).collect(Collectors.toSet());
+        Set<String> jockeyIds = content.stream().map(RaceDetail::getJockeyId)
+                .filter(id -> id != null).collect(Collectors.toSet());
+        Set<String> trainerIds = content.stream().map(RaceDetail::getTrainerId)
+                .filter(id -> id != null).collect(Collectors.toSet());
+
+        Map<String, Horse> horseMap = horseIds.isEmpty() ? Map.of()
+                : horseRepository.findByHorseIdIn(new ArrayList<>(horseIds)).stream()
+                        .collect(Collectors.toMap(Horse::getHorseId, Function.identity()));
+        Map<String, Jockey> jockeyMap = jockeyIds.isEmpty() ? Map.of()
+                : jockeyRepository.findByJockeyIdIn(new ArrayList<>(jockeyIds)).stream()
+                        .collect(Collectors.toMap(Jockey::getJockeyId, Function.identity()));
+        Map<String, Trainer> trainerMap = trainerIds.isEmpty() ? Map.of()
+                : trainerRepository.findByTrainerIdIn(new ArrayList<>(trainerIds)).stream()
+                        .collect(Collectors.toMap(Trainer::getTrainerId, Function.identity()));
+
         List<RaceDetailListResponseDto.RaceDetailDto> details = new ArrayList<>();
-        for (RaceDetail rd : raceDetailPage.getContent()) {
-            // Ánh xạ các thông tin sẵn có trong Entity sang DTO
+        for (RaceDetail rd : content) {
+            // Bắt đầu từ mapper — các trường có trực tiếp trong entity
             RaceDetailListResponseDto.RaceDetailDto dto = raceDetailMapper.toWebResponseDto(rd);
 
-            // Tra cứu tên con ngựa, tên kỵ sĩ, tên HLV dựa vào ID (Join thủ công trên code)
-            String horseName = horseRepository.findByHorseId(rd.getHorseId())
-                    .map(Horse::getName).orElse(null);
-            String jockeyName = rd.getJockeyId() != null
-                    ? jockeyRepository.findByJockeyId(rd.getJockeyId())
-                            .map(Jockey::getName).orElse(null)
-                    : null;
-            String trainerName = rd.getTrainerId() != null
-                    ? trainerRepository.findByTrainerId(rd.getTrainerId())
-                            .map(Trainer::getName).orElse(null)
-                    : null;
+            // Lookup tên từ batch-fetched map — không gọi DB trong vòng lặp nữa
+            Horse horse = horseMap.get(rd.getHorseId());
+            Jockey jockey = rd.getJockeyId() != null ? jockeyMap.get(rd.getJockeyId()) : null;
+            Trainer trainer = rd.getTrainerId() != null ? trainerMap.get(rd.getTrainerId()) : null;
 
-            // Gán tên vào DTO kết quả
-            dto.setHorseName(horseName);
-            dto.setJockeyName(jockeyName);
-            dto.setTrainerName(trainerName);
+            dto.setHorseName(horse != null ? horse.getName() : null);
+            dto.setJockeyName(jockey != null ? jockey.getName() : null);
+            dto.setTrainerName(trainer != null ? trainer.getName() : null);
 
             details.add(dto);
         }
@@ -145,4 +138,3 @@ public class RaceDetailServiceImpl implements RaceDetailService {
                 .build();
     }
 }
-
