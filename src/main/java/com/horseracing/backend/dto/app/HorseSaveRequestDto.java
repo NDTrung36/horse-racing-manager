@@ -41,7 +41,7 @@ public class HorseSaveRequestDto {
 
     private Double priceWonLocal;
 
-    private Boolean sex;
+    private Integer sex;
 
     private String trainerId;
 

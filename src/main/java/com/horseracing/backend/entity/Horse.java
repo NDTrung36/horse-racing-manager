@@ -1,5 +1,7 @@
 package com.horseracing.backend.entity;
 
+import com.horseracing.backend.entity.converter.HorseSexConverter;
+import com.horseracing.backend.entity.enums.HorseSex;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -65,7 +67,10 @@ public class Horse {
     private Double priceWonLocal;
 
     @Column(name = "sex")
-    private Boolean sex;
+    @Convert(converter = HorseSexConverter.class)
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.TINYINT)
+    private HorseSex sex;
+
 
     @Column(name = "trainer_id", length = 50)
     private String trainerId;

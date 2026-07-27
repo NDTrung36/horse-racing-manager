@@ -1,5 +1,7 @@
 package com.horseracing.backend.entity;
 
+import com.horseracing.backend.entity.converter.HorseSexConverter;
+import com.horseracing.backend.entity.enums.HorseSex;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -41,7 +43,10 @@ public class RaceDetail {
     private String horseId;
 
     @Column(name = "horse_sex")
-    private Integer horseSex;
+    @Convert(converter = HorseSexConverter.class)
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.TINYINT)
+    private HorseSex horseSex;
+
 
     @Column(name = "weight")
     private Float weight;
