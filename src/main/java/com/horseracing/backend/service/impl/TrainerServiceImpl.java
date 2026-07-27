@@ -32,6 +32,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * Triển khai nghiệp vụ cho Huấn luyện viên (Trainer).
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -44,6 +47,9 @@ public class TrainerServiceImpl implements TrainerService {
     private final HorseRepository horseRepository;
     private final JockeyRepository jockeyRepository;
 
+    /**
+     * Thêm mới hoặc cập nhật Huấn luyện viên (Upsert).
+     */
     @Override
     @Transactional
     public TrainerResponseDto save(TrainerSaveRequestDto dto) {
@@ -62,6 +68,9 @@ public class TrainerServiceImpl implements TrainerService {
         return trainerMapper.toAppResponseDto(trainer);
     }
 
+    /**
+     * Tìm thông tin Huấn luyện viên theo trainerId.
+     */
     @Override
     @Transactional(readOnly = true)
     public com.horseracing.backend.dto.web.TrainerResponseDto findByTrainerId(String trainerId) {
@@ -71,20 +80,27 @@ public class TrainerServiceImpl implements TrainerService {
         return trainerMapper.toWebResponseDto(trainer);
     }
 
+    /**
+     * Lấy danh sách kết quả các trận đua có sự tham gia huấn luyện của Huấn luyện viên.
+     */
     @Override
     @Transactional(readOnly = true)
     public TrainerRaceResultResponseDto getTrainerRaceResult(TrainerRaceResultRequestDto request) {
+        // 1. Kiểm tra tồn tại HLV
         Trainer trainer = trainerRepository.findByTrainerId(request.getTrainerId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Trainer không tồn tại với trainerId: " + request.getTrainerId()));
 
+        // 2. Phân trang
         int page = request.getPage() != null ? request.getPage() : 0;
         int size = request.getSize() != null ? request.getSize() : 20;
         Pageable pageable = PageRequest.of(page, size);
 
+        // 3. Tìm danh sách chi tiết các trận đua liên quan tới trainerId này
         Page<RaceDetail> raceDetailPage = raceDetailRepository
                 .findByTrainerId(request.getTrainerId(), pageable);
 
+        // 4. Duyệt và gắn tên trận đua, tên ngựa, tên kỵ sĩ
         List<TrainerRaceResultResponseDto.RaceResultDto> results = new ArrayList<>();
         for (RaceDetail rd : raceDetailPage.getContent()) {
             String raceName = raceRepository.findByRaceId(rd.getRaceId())
@@ -109,6 +125,7 @@ public class TrainerServiceImpl implements TrainerService {
                     .build());
         }
 
+        // 5. Trả về DTO kết quả
         return TrainerRaceResultResponseDto.builder()
                 .trainerId(trainer.getTrainerId())
                 .trainerName(trainer.getName())
@@ -118,6 +135,9 @@ public class TrainerServiceImpl implements TrainerService {
                 .build();
     }
 
+    /**
+     * Lấy lịch sử thi đấu và tính tỷ lệ chiến thắng (Win Rate) của Huấn luyện viên.
+     */
     @Override
     @Transactional(readOnly = true)
     public TrainerHistoryResponseDto getTrainerHistory(TrainerHistoryRequestDto request) {
@@ -160,6 +180,7 @@ public class TrainerServiceImpl implements TrainerService {
                     .build());
         }
 
+        // Tính tỷ lệ thắng
         int totalRaces = (int) raceDetailPage.getTotalElements();
         double winRate = totalRaces > 0 ? (double) firstPlaces / totalRaces : 0.0;
 
@@ -175,3 +196,4 @@ public class TrainerServiceImpl implements TrainerService {
                 .build();
     }
 }
+

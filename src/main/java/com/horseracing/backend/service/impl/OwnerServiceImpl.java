@@ -35,6 +35,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
+/**
+ * Triển khai nghiệp vụ quản lý Chủ sở hữu (Owner).
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -48,6 +51,9 @@ public class OwnerServiceImpl implements OwnerService {
     private final JockeyRepository jockeyRepository;
     private final TrainerRepository trainerRepository;
 
+    /**
+     * Thêm mới hoặc cập nhật Chủ sở hữu (Upsert).
+     */
     @Override
     @Transactional
     public OwnerResponseDto save(OwnerSaveRequestDto dto) {
@@ -66,6 +72,9 @@ public class OwnerServiceImpl implements OwnerService {
         return ownerMapper.toAppResponseDto(owner);
     }
 
+    /**
+     * Tìm kiếm thông tin Chủ sở hữu theo ownerId.
+     */
     @Override
     @Transactional(readOnly = true)
     public com.horseracing.backend.dto.web.OwnerResponseDto findByOwnerId(String ownerId) {
@@ -76,21 +85,25 @@ public class OwnerServiceImpl implements OwnerService {
     }
 
     /**
-     * Join gián tiếp: race_detail không có owner_id.
-     * Bước 1: Tìm tất cả Horse có ownerId = X
-     * Bước 2: Lấy list horseId
-     * Bước 3: Tìm RaceDetail có horseId nằm trong list đó
+     * Lấy kết quả các trận đua của các con ngựa thuộc sở hữu.
+     * Lưu ý về thiết kế DB: Bảng race_detail không trực tiếp chứa owner_id.
+     * Thuật toán:
+     *   Bước 1: Tìm tất cả các con ngựa (Horse) thuộc ownerId này -> thu được danh sách horseIds.
+     *   Bước 2: Tìm tất cả các bản ghi RaceDetail có horseId nằm trong danh sách horseIds đó.
      */
     @Override
     @Transactional(readOnly = true)
     public OwnerRaceResultResponseDto getOwnerRaceResult(OwnerRaceResultRequestDto request) {
+        // 1. Kiểm tra tồn tại Chủ sở hữu
         Owner owner = ownerRepository.findByOwnerId(request.getOwnerId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Owner không tồn tại với ownerId: " + request.getOwnerId()));
 
+        // 2. Lấy danh sách horseId thuộc về chủ này
         List<String> horseIds = horseRepository.findByOwnerId(request.getOwnerId())
                 .stream().map(Horse::getHorseId).collect(Collectors.toList());
 
+        // Nếu chủ sở hữu chưa có con ngựa nào -> Trả về danh sách rỗng ngay
         if (horseIds.isEmpty()) {
             return OwnerRaceResultResponseDto.builder()
                     .ownerId(owner.getOwnerId())
@@ -101,13 +114,16 @@ public class OwnerServiceImpl implements OwnerService {
                     .build();
         }
 
+        // 3. Phân trang
         int page = request.getPage() != null ? request.getPage() : 0;
         int size = request.getSize() != null ? request.getSize() : 20;
         Pageable pageable = PageRequest.of(page, size);
 
+        // 4. Tìm các chi tiết trận đua của danh sách ngựa trên
         Page<RaceDetail> raceDetailPage = raceDetailRepository
                 .findByHorseIdIn(horseIds, pageable);
 
+        // 5. Duyệt và dựng kết quả
         List<OwnerRaceResultResponseDto.OwnerRaceResultDto> results = new ArrayList<>();
         for (RaceDetail rd : raceDetailPage.getContent()) {
             String raceName = raceRepository.findByRaceId(rd.getRaceId())
@@ -140,6 +156,9 @@ public class OwnerServiceImpl implements OwnerService {
                 .build();
     }
 
+    /**
+     * Lấy lịch sử và đếm số lượng giải 1, 2, 3 của các con ngựa thuộc sở hữu.
+     */
     @Override
     @Transactional(readOnly = true)
     public OwnerHistoryResponseDto getOwnerHistory(OwnerHistoryRequestDto request) {
@@ -147,6 +166,7 @@ public class OwnerServiceImpl implements OwnerService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Owner không tồn tại với ownerId: " + request.getOwnerId()));
 
+        // Tìm danh sách mã ngựa của chủ sở hữu
         List<String> horseIds = horseRepository.findByOwnerId(request.getOwnerId())
                 .stream().map(Horse::getHorseId).collect(Collectors.toList());
 
@@ -212,3 +232,4 @@ public class OwnerServiceImpl implements OwnerService {
                 .build();
     }
 }
+
